@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ruts AI - Code Anything Free</title>
+
+  <!-- Favicon (SVG data URI) -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 18C4 18 10 14 16 14C22 14 28 18 28 18L16 28L4 18Z' fill='white'/%3E%3Cpath d='M16 14C10 14 6 10 6 6C6 4 8 2 16 2C24 2 26 4 26 6C26 10 22 14 16 14Z' fill='white'/%3E%3C/svg%3E">
+
+  <style>
+    :root { --bg:#1e1e1e; --panel:#252526; --accent:#0a84ff; --muted:#2d2d2d; color-scheme: dark; }
+    html,body {height:100%; margin:0; background:var(--bg); color:#fff; font-family:Inter, Arial, sans-serif}
+    header{background:linear-gradient(90deg,var(--accent),#0a6de6); padding:10px; display:flex; align-items:center; justify-content:space-between}
+    .brand {display:flex; align-items:center; gap:12px}
+    .brand h1{font-size:18px;margin:0;letter-spacing:1px}
+    #main{display:flex; height:calc(100% - 56px)}
+    #files{width:200px; background:var(--panel); padding:10px; box-sizing:border-box}
+    #editor-area{flex:1; display:flex; flex-direction:column}
+    #controls{padding:8px; background:var(--muted); display:flex; gap:8px; align-items:center}
+    #editor{flex:1}
+    #output{height:140px; background:#000; padding:10px; overflow:auto; white-space:pre-wrap}
+    button{background:var(--accent); color:white; border:none; padding:6px 10px; cursor:pointer; border-radius:4px}
+    button.deploy{background:#00c853}
+    input, select, textarea{padding:6px; border-radius:4px; border:1px solid #444; background:#222; color:#fff}
+    #ai-panel{width:320px; background:var(--panel); padding:10px; display:flex; flex-direction:column; gap:8px}
+    #ai-chat{flex:1; overflow:auto; background:#1c1c1c; padding:8px; border-radius:4px}
+  </style>
+
+  <!-- Monaco loader -->
+  <script>window.MONACO_BASE='https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs';</script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+
+  <!-- Supabase client (placeholder) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Pyodide -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.24.1/full/pyodide.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <!-- SVG LOGO -->
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+        <path d="M4 18C4 18 10 14 16 14C22 14 28 18 28 18L16 28L4 18Z" fill="white"/>
+        <path d="M16 14C10 14 6 10 6 6C6 4 8 2 16 2C24 2 26 4 26 6C26 10 22 14 16 14Z" fill="white"/>
+        <circle cx="16" cy="2" r="1" fill="#0A0A0A"/>
+      </svg>
+      <h1>RUTS</h1>
+    </div>
+
+    <div>
+      <input id="email" placeholder="Email" size="14">
+      <input id="password" type="password" placeholder="Password" size="10">
+      <button onclick="signIn()">Login</button>
+      <button onclick="saveProject()">Save</button>
+      <button onclick="deploySite()" class="deploy">Deploy</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <div id="files">
+      <button onclick="newFile()">+ New File</button>
+      <div id="fileList" style="margin-top:8px"></div>
+    </div>
+
+    <div id="editor-area">
+      <div id="controls">
+        <select id="lang" onchange="changeLang()">
+          <option value="python">python</option>
+          <option value="javascript">javascript</option>
+          <option value="html">html</option>
+        </select>
+        <button onclick="runCode()">▶ Run</button>
+        <button onclick="askAI('explain')">Explain</button>
+        <button onclick="askAI('debug')">Fix Bugs</button>
+      </div>
+
+      <div id="editor" role="region" aria-label="Code editor"></div>
+
+      <div id="output">> Ruts Output</div>
+    </div>
+
+    <div id="ai-panel">
+      <h4>Ruts AI</h4>
+      <div id="ai-chat" aria-live="polite"></div>
+      <textarea id="ai-input" placeholder="Ask Ruts AI..." rows="3"></textarea>
+      <div style="display:flex; gap:8px">
+        <button onclick="askAI('custom')">Send</button>
+        <button onclick="clearChat()">Clear</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ---------- CONFIG: replace placeholders with your values (but keep secrets server-side) ---------- */
+const SUPABASE_URL = 'YOUR_SUPABASE_URL';
+const SUPABASE_KEY = 'YOUR_SUPABASE_ANON_OR_PUBLIC_KEY'; // keep only anon/public key client-side
+const API_BASE = '/api'; // serverless API root (Vercel / Netlify functions or your own backend)
+
+/* ---------- Initialize Supabase client (uses placeholder keys) ---------- */
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+/* ---------- Monaco Editor ---------- */
+let editor, currentFile = 0, files = [{name:'index.html', code:'<!-- Start here -->\n<html></html>'}], pyodide=null;
+require.config({ paths: { vs: window.MONACO_BASE }});
+require(['vs/editor/editor.main'], () => {
+  editor = monaco.editor.create(document.getElementById('editor'), {
+    value: files[0].code,
+    language: 'python',
+    theme: 'vs-dark',
+    automaticLayout: true,
+  });
+  renderFiles();
+});
+
+/* ---------- File UI helpers ---------- */
+function renderFiles(){
+  document.getElementById('fileList').innerHTML = files.map((f,i)=>
+    `<div role="button" tabindex="0" onclick="openFile(${i})" style="padding:6px;cursor:pointer">${f.name}</div>`
+  ).join('');
+}
+function newFile(){
+  const name = prompt('File name (e.g. main.py, index.html)');
+  if(!name) return;
+  files.push({name, code:''});
+  renderFiles();
+  openFile(files.length-1);
+}
+function openFile(i){
+  files[currentFile].code = editor.getValue();
+  currentFile = i;
+  editor.setValue(files[i].code);
+  const ext = files[i].name.split('.').pop();
+  monaco.editor.setModelLanguage(editor.getModel(), ext === 'py' || ext === 'python' ? 'python' : (ext === 'js' ? 'javascript' : (ext === 'html' ? 'html' : 'javascript')));
+}
+function changeLang(){
+  const lang = document.getElementById('lang').value;
+  monaco.editor.setModelLanguage(editor.getModel(), lang);
+}
+
+/* ---------- Pyodide / Run ---------- */
+async function ensurePyodide(){
+  if(pyodide) return pyodide;
+  pyodide = await window.loadPyodide();
+  return pyodide;
+}
+async function runCode(){
+  const lang = document.getElementById('lang').value;
+  const code = editor.getValue();
+  let out = '';
+  if(lang === 'python'){
+    const p = await ensurePyodide();
+    await p.runPythonAsync(`import sys; from io import StringIO; _buf = StringIO(); sys.stdout = _buf; sys.stderr = _buf`);
+    try {
+      await p.runPythonAsync(code);
+      out = p.runPython('sys.stdout.getvalue()');
+    } catch(e){
+      out = ''+e;
+    }
+  } else if(lang === 'javascript'){
+    try { out = await (async ()=>eval(code))(); } catch(e){ out = ''+e; }
+  } else if(lang === 'html'){
+    out = 'Switch to a preview or open the file in a new tab (not implemented)';
+  }
+  document.getElementById('output').innerText = out || '> (no output)';
+}
+
+/* ---------- AI: ask server-side API which holds GEMINI_KEY ---------- */
+async function askAI(mode){
+  const code = editor.getValue();
+  const payload = (() => {
+    if(mode === 'explain') return {type:'explain', language: document.getElementById('lang').value, code};
+    if(mode === 'debug') return {type:'debug', language: document.getElementById('lang').value, code};
+    return {type:'custom', prompt: document.getElementById('ai-input').value, code};
+  })();
+  addToChat('You', JSON.stringify(payload).slice(0,600));
+  try {
+    const res = await fetch(API_BASE + '/generate', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+    });
+    if(!res.ok) throw new Error('AI API error: ' + res.status);
+    const data = await res.json();
+    addToChat('Ruts AI', data.text || JSON.stringify(data).slice(0,1000));
+  } catch(e){
+    addToChat('Ruts AI', 'Error: ' + e.message);
+  }
+}
+
+function addToChat(who, msg){
+  const el = document.getElementById('ai-chat');
+  el.innerHTML += `<b>${who}:</b> ${escapeHtml(msg)}<br/><br/>`;
+  el.scrollTop = el.scrollHeight;
+}
+function escapeHtml(s){ return s.replace(/[&<>\"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c])); }
+function clearChat(){ document.getElementById('ai-chat').innerHTML = ''; document.getElementById('ai-input').value=''; }
+
+/* ---------- AUTH / SAVE (Supabase) ---------- */
+let currentUser = null;
+async function signIn(){
+  const email = document.getElementById('email').value;
+  const password = document.getElementById('password').value;
+  if(!email || !password) return alert('Provide email+password');
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if(error) return alert(error.message);
+  currentUser = data.user;
+  alert('Logged in');
+}
+async function saveProject(){
+  if(!currentUser) return alert('Login first');
+  files[currentFile].code = editor.getValue();
+  const { error } = await supabase.from('projects').insert({user_id: currentUser.id, files, created_at: new Date()});
+  if(error) return alert('Save failed: ' + error.message);
+  alert('Saved!');
+}
+
+/* ---------- SIMPLE DEPLOY BUTTON: opens README instructions (no secrets) ---------- */
+function deploySite(){
+  // NOTE: actual deploy requires a Git repo + Vercel/GitHub. See README for exact commands.
+  alert('Follow the README to deploy to Vercel or GitHub Pages. Want me to push a repo and deploy? Reply with the repo owner/name.');
+}
+</script>
+</body>
+</html>
