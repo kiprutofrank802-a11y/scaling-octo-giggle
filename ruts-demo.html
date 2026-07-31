@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Ruts — Demo</title>
+
+  <!-- Favicon: URL-encoded SVG -->
+  <link rel="icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 18C4 18 10 14 16 14C22 14 28 18 28 18L16 28L4 18Z' fill='white'/%3E%3Cpath d='M16 14C10 14 6 10 6 6C6 4 8 2 16 2C24 2 26 4 26 6C26 10 22 14 16 14Z' fill='white'/%3E%3C/svg%3E">
+
+  <style>
+    :root { --bg:#1e1e1e; --muted:#2d2d2d; --accent:#0a84ff; --panel:#252526; color-scheme: dark; }
+    html,body {height:100%; margin:0; background:var(--bg); color:#fff; font-family:Inter,system-ui,Segoe UI,Arial,sans-serif}
+    header {display:flex; align-items:center; gap:12px; padding:12px 16px; background:#0A0A0A; border-bottom:1px solid #1f1f1f;}
+    header .brand {display:flex; align-items:center; gap:12px}
+    header h1 {font-size:18px;margin:0;font-weight:700;letter-spacing:1px;color:white}
+    #app {display:flex; height:calc(100% - 56px)}
+    #files {width:200px; background:var(--panel); padding:10px; box-sizing:border-box}
+    #editor-area {flex:1; display:flex; flex-direction:column}
+    #controls {background:var(--muted); padding:8px; display:flex; gap:8px; align-items:center}
+    #editor {flex:1; min-height:240px}
+    #output {height:160px; background:#000; padding:10px; overflow:auto; white-space:pre-wrap; font-family:monospace}
+    button {background:var(--accent); color:#fff; border:none; padding:8px 12px; cursor:pointer; border-radius:4px}
+    select,input {padding:6px}
+    .small {padding:6px 8px; font-size:13px}
+    .logo-svg {width:32px;height:32px}
+    .file-list {margin-top:8px}
+    .file-item {padding:6px; cursor:pointer}
+    .file-item:hover {background:rgba(255,255,255,0.03)}
+    /* fallback textarea */
+    #fallback {width:100%; height:100%; box-sizing:border-box; background:#1e1e1e; color:#fff; border:none; padding:12px; font-family:monospace; display:none}
+  </style>
+
+  <!-- Monaco loader -->
+  <script>window.MONACO_BASE = 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/';</script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+
+  <!-- Pyodide for Python -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.24.1/full/pyodide.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <!-- SVG LOGO: White 2D Cap Facing Left -->
+      <svg class="logo-svg" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+        <path d="M4 18C4 18 10 14 16 14C22 14 28 18 28 18L16 28L4 18Z" fill="white"/>
+        <path d="M16 14C10 14 6 10 6 6C6 4 8 2 16 2C24 2 26 4 26 6C26 10 22 14 16 14Z" fill="white"/>
+        <circle cx="16" cy="2" r="1" fill="#0A0A0A"/>
+      </svg>
+      <h1>RUTS</h1>
+    </div>
+    <div style="margin-left:auto; opacity:0.8; font-size:13px">Demo</div>
+  </header>
+
+  <div id="app">
+    <div id="files">
+      <button class="small" onclick="newFile()">+ New File</button>
+      <div class="file-list" id="fileList"></div>
+    </div>
+
+    <div id="editor-area">
+      <div id="controls">
+        <select id="lang" onchange="changeLanguage()">
+          <option value="python">Python</option>
+          <option value="javascript">JavaScript</option>
+          <option value="html">HTML/CSS</option>
+        </select>
+
+        <button onclick="runCode()">Run</button>
+        <button onclick="saveLocal()">Save (local)</button>
+        <input id="filename" placeholder="main.py" style="width:160px">
+      </div>
+
+      <div id="editor"></div>
+      <textarea id="fallback" spellcheck="false"></textarea>
+
+      <div id="output">> Welcome to Ruts demo — Run Python (Pyodide), JS (eval), or HTML (iframe)</div>
+    </div>
+  </div>
+
+<script>
+  // Simple file model
+  let files = [{name: "main.py", code: 'print("Hello from Ruts Demo")'}];
+  let currentFile = 0;
+  let editor = null;
+  let pyodide = null;
+  const fileListEl = document.getElementById('fileList');
+  const outputEl = document.getElementById('output');
+  const fallback = document.getElementById('fallback');
+
+  function renderFiles() {
+    fileListEl.innerHTML = files.map((f,i) =>
+      `<div class="file-item" onclick="openFile(${i})">${escapeHtml(f.name)}</div>`
+    ).join('');
+    document.getElementById('filename').value = files[currentFile].name;
+  }
+
+  function newFile() {
+    const name = prompt('File name (e.g. main.py, index.html):', 'untitled.txt');
+    if (!name) return;
+    files.push({name, code: ''});
+    currentFile = files.length - 1;
+    setEditorValue('');
+    renderFiles();
+  }
+
+  function openFile(i) {
+    // save current
+    if (editor) files[currentFile].code = editor.getValue();
+    else files[currentFile].code = fallback.value;
+    currentFile = i;
+    setEditorValue(files[i].code);
+    document.getElementById('filename').value = files[i].name;
+  }
+
+  function saveLocal() {
+    // save to localStorage (simple)
+    if (editor) files[currentFile].code = editor.getValue();
+    else files[currentFile].code = fallback.value;
+    localStorage.setItem('ruts_files_demo', JSON.stringify(files));
+    alert('Saved locally');
+  }
+
+  function changeLanguage() {
+    const lang = document.getElementById('lang').value;
+    if (editor) {
+      const monacoLang = (lang === 'javascript') ? 'javascript' : (lang === 'html') ? 'html' : 'python';
+      monaco.editor.setModelLanguage(editor.getModel(), monacoLang);
+    }
+  }
+
+  async function loadPyodideIfNeeded() {
+    if (pyodide) return;
+    outputEl.innerText = 'Loading Python runtime (Pyodide)...';
+    pyodide = await loadPyodide();
+    outputEl.innerText = 'Pyodide loaded.';
+  }
+
+  async function runCode() {
+    // save current editor content into files
+    if (editor) files[currentFile].code = editor.getValue();
+    else files[currentFile].code = fallback.value;
+
+    const code = files[currentFile].code || '';
+    const lang = document.getElementById('lang').value;
+
+    outputEl.innerText = 'Running...';
+
+    try {
+      if (lang === 'python') {
+        await loadPyodideIfNeeded();
+        // redirect stdout/stderr to capture output
+        await pyodide.runPythonAsync(`
+import sys
+from io import StringIO
+sys.stdout = StringIO()
+sys.stderr = sys.stdout
+`);
+        await pyodide.runPythonAsync(code);
+        const out = pyodide.runPython('sys.stdout.getvalue()');
+        outputEl.innerText = out || '> (no output)';
+      } else if (lang === 'javascript') {
+        // Run JS safely in try/catch
+        try {
+          const result = eval(code);
+          outputEl.innerText = result === undefined ? '> (no result)' : String(result);
+        } catch (e) {
+          outputEl.innerText = 'Error: ' + e;
+        }
+      } else if (lang === 'html') {
+        // create iframe and write HTML into it
+        const iframe = document.createElement('iframe');
+        iframe.style.width = '100%';
+        iframe.style.height = '100%';
+        iframe.style.border = '0';
+        outputEl.innerHTML = '';
+        outputEl.appendChild(iframe);
+        const doc = iframe.contentWindow.document;
+        doc.open();
+        doc.write(code);
+        doc.close();
+      } else {
+        outputEl.innerText = 'Language not supported in demo.';
+      }
+    } catch (e) {
+      outputEl.innerText = 'Runtime error: ' + e;
+    }
+  }
+
+  function setEditorValue(text) {
+    // If Monaco is available, use it. Otherwise fallback to textarea
+    if (editor) {
+      editor.setValue(text || '');
+      fallback.style.display = 'none';
+    } else {
+      // fallback mode
+      fallback.style.display = 'block';
+      fallback.value = text || '';
+    }
+  }
+
+  // escape helper
+  function escapeHtml(s){ return s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') : ''; }
+
+  // Try to initialize Monaco; if it fails, use fallback textarea
+  (function initMonaco() {
+    // load saved files from localStorage if present
+    try {
+      const saved = JSON.parse(localStorage.getItem('ruts_files_demo') || 'null');
+      if (Array.isArray(saved) && saved.length) files = saved;
+    } catch(e) {}
+
+    renderFiles();
+
+    if (!window.require) {
+      fallback.style.display = 'block';
+      fallback.value = files[currentFile].code;
+      return;
+    }
+
+    // configure require to use the CDN base
+    require.config({ paths: { 'vs': window.MONACO_BASE + 'vs' }});
+
+    // Monaco requires being served over http(s) in many setups
+    require(['vs/editor/editor.main'], function() {
+      editor = monaco.editor.create(document.getElementById('editor'), {
+        value: files[currentFile].code,
+        language: 'python',
+        theme: 'vs-dark',
+        automaticLayout: true,
+        fontSize: 13,
+      });
+      // hide fallback if visible
+      fallback.style.display = 'none';
+    }, function(err) {
+      console.warn('Monaco failed to load — using fallback textarea.', err);
+      fallback.style.display = 'block';
+      fallback.value = files[currentFile].code;
+    });
+  })();
+
+  // Keyboard shortcut: Ctrl/Cmd + Enter to run
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      runCode();
+    }
+  });
+</script>
+</body>
+</html>
